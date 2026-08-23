@@ -57,7 +57,6 @@ Cyber_AI/
     │   └── style.css
     │
     ├── requirements.txt
-    ├── .env
     └── README.md
 ```
 
