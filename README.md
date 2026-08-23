@@ -1,4 +1,4 @@
-# 🛡️ CyberAI V1.0
+# 🛡️ CyberAI v1.1.0
 
 **CyberAI** is an AI-powered cybersecurity assistant designed to help users learn cybersecurity, understand security concepts, analyze security information, review code, develop cybersecurity projects, and safely experiment with cybersecurity simulations.
 
@@ -22,21 +22,22 @@ CyberAI is currently under active development.
 The current implementation provides:
 
 - FastAPI backend
-- Gemini AI integration
+- Gemini AI integration with automatic fallback across multiple models
 - Cybersecurity-focused AI system prompt
-- REST API endpoint for chat
+- REST API endpoints for chat and for clearing a conversation
+- Per-session conversation memory (kept in server memory only — see [Section 10](#10-understand-the-backend))
 - Browser-based frontend
-- CORS configuration
+- CORS configuration (currently wide open — see [Section 26](#26-security-guidelines))
 - Environment-variable API-key management
 
-Future development can extend the platform with security analysis tools, simulations, logging, authentication, dashboards, and additional cybersecurity modules.
+Future development can extend the platform with security analysis tools, simulations, logging, authentication, persistent conversation storage, dashboards, and additional cybersecurity modules.
 
 ---
 
 # 📁 Project Structure
 
 ```text
-CyberAI/
+Cyber_AI/
 │
 └── CyberAI/
     │
@@ -60,7 +61,9 @@ CyberAI/
     └── README.md
 ```
 
-The repository currently contains the backend AI engine and frontend files shown above.
+The repository root is `Cyber_AI`, and the actual application lives one level further in, inside a nested folder that shares a similar name (`CyberAI`). This nesting is easy to miss — see [Section 1](#1-clone-the-repository) for exact navigation steps.
+
+There's no `.gitignore` or `LICENSE` committed to the repository at the time of writing, and compiled `__pycache__/*.pyc` files under `backend/` are currently tracked even though they don't need to be.
 
 ---
 
@@ -77,7 +80,7 @@ The repository currently contains the backend AI engine and frontend files shown
 | `google-genai` | Gemini Python SDK |
 | `python-dotenv` | Environment variable management |
 
-The current `requirements.txt` contains FastAPI, Uvicorn, `google-genai`, and `python-dotenv`.
+The current `requirements.txt` contains FastAPI, Uvicorn, `google-genai`, and `python-dotenv` — **with no version pins**, so two installs at different times can pull different package versions. Consider pinning these (`pip freeze > requirements.txt`) if you need reproducible installs.
 
 ## Frontend
 
@@ -87,7 +90,7 @@ The current `requirements.txt` contains FastAPI, Uvicorn, `google-genai`, and `p
 | CSS3 | User interface styling |
 | JavaScript | Frontend functionality and API communication |
 
-The current frontend consists of `index.html`, `app.js`, and `style.css`.
+The current frontend consists of `index.html`, `app.js`, and `style.css`. The sidebar in `index.html` also includes four additional nav buttons — *Learning Mode*, *Project Builder*, *Analyzer*, *Simulations* — that are visible in the UI but not yet wired to any functionality in `app.js`. Only the *AI Assistant* chat currently works.
 
 ---
 
@@ -112,13 +115,13 @@ Python 3.9+ is supported by the Google GenAI Python SDK.
 Open PowerShell, Command Prompt, or a terminal.
 
 ```powershell
-git clone https://github.com/ADRIAN-ESE/CyberAI.git
+git clone https://github.com/ADRIAN-ESE/Cyber_AI.git
 ```
 
 Move into the repository:
 
 ```powershell
-cd CyberAI
+cd Cyber_AI
 ```
 
 The project application is located inside the nested `CyberAI` directory:
@@ -130,7 +133,7 @@ cd CyberAI
 You should now be inside:
 
 ```text
-CyberAI/CyberAI
+Cyber_AI/CyberAI
 ```
 
 Verify the contents:
@@ -155,7 +158,7 @@ If you are using PyCharm:
 
 1. Open PyCharm.
 2. Select **Open**.
-3. Select the `CyberAI` project directory.
+3. Select the `CyberAI` project directory (the nested one, not the repository root).
 4. Make sure you open the directory containing:
 
 ```text
@@ -209,6 +212,12 @@ You can use Command Prompt instead:
 
 Or configure PowerShell's execution policy appropriately for your environment.
 
+macOS/Linux equivalent:
+
+```bash
+source .venv/bin/activate
+```
+
 ---
 
 # 4. Upgrade pip
@@ -238,7 +247,7 @@ google-genai
 python-dotenv
 ```
 
-
+None of these are version-pinned in the repository, so `pip list` after installing may show newer versions than whatever was used during original development.
 
 You can verify the installation:
 
@@ -338,13 +347,13 @@ GEMINI_API_KEY=your_actual_key_here
 
 **Do not copy the example key above as a real key.**
 
-Google's documentation recommends supplying the Gemini API key through an environment variable.
+Google's documentation recommends supplying the Gemini API key through an environment variable. `backend/main.py` calls `load_dotenv()` before anything else runs, and `backend/ai/engine.py` reads the key with `os.getenv("GEMINI_API_KEY")` — if it's missing, the engine raises a `ValueError` immediately.
 
 ---
 
 # 9. Protect the `.env` File
 
-Create a `.gitignore` file in the project root if one does not already exist.
+Create a `.gitignore` file in the project root if one does not already exist — the repository does not currently ship with one.
 
 Add:
 
@@ -379,7 +388,18 @@ The main application is:
 backend/main.py
 ```
 
-The current backend creates a FastAPI application called `CyberAI` and exposes a root endpoint and a chat endpoint.
+The current backend creates a FastAPI application titled `"CyberAI"`, currently at version `"1.1.0"`, and exposes three endpoints:
+
+- `GET /` — a health check.
+- `POST /api/chat` — the main chat endpoint.
+- `DELETE /api/chat/{session_id}` — clears a session's stored conversation.
+
+A few implementation details worth knowing:
+
+- **CORS is currently wide open** (`allow_origins=["*"]`), so any website can call this API from a browser, not just the bundled frontend. Fine for local development; this should be restricted before any public deployment.
+- **The AI engine is created once, at import time** (`ai_engine = CyberAIEngine()`), not per-request. This means a missing or invalid `GEMINI_API_KEY` prevents the server from starting at all, rather than only failing on the first chat request.
+- **Conversation history lives in a plain Python dictionary** (`conversations = {}`), keyed by `session_id`. The code itself comments that this "will later be replaced with SQLite." In practice this means history is lost on every server restart, isn't shared across multiple backend processes, and has no automatic cleanup.
+- A failed AI call does **not** corrupt the stored history — messages are only appended to `conversations[session_id]` after `ai_engine.ask(...)` succeeds. On failure, the real exception is printed to the server console (`AI ERROR: ...`) and a generic, safe error message is returned to the client instead.
 
 The architecture is:
 
@@ -420,13 +440,17 @@ backend/
     └── prompts.py
 ```
 
-`engine.py` creates the `CyberAIEngine` class and initializes the Gemini client using:
+`engine.py` defines the `CyberAIEngine` class:
 
-```text
-GEMINI_API_KEY
-```
-
-The engine also attempts several configured Gemini models if a previous model fails.
+- On initialization, it reads `GEMINI_API_KEY` from the environment and raises `ValueError("GEMINI_API_KEY was not found.")` immediately if it isn't set.
+- It creates a Gemini client via `genai.Client(api_key=api_key)`.
+- It holds a hardcoded, ordered list of models to try:
+  ```text
+  gemini-3.7-flash
+  gemini-3.6-flash
+  gemini-3.5-flash-lite
+  ```
+- Its `ask(user_message, history)` method converts the simple `{"role", "content"}` history list into Gemini's expected `{"role", "parts": [{"text": ...}]}` format, appends the new user message, then tries each model in order via `generate_content(...)`, passing `SYSTEM_PROMPT` as the `system_instruction`. It returns the **first** model's response that succeeds. If every model in the list raises an exception, it raises a `RuntimeError` wrapping the last error, which `main.py` catches and turns into the generic error message shown to the user.
 
 ---
 
@@ -442,14 +466,13 @@ The prompt defines CyberAI as a cybersecurity assistant and instructs it to help
 
 - Cybersecurity education
 - Cybersecurity projects
-- Networking
-- Security technologies
+- Networking and security technologies
 - Security-log analysis
 - Secure code review
 - Cybersecurity simulations
 - Research and documentation
 
-It also instructs CyberAI to distinguish defensive/educational activity from unauthorized or harmful activity.
+It also instructs CyberAI to distinguish defensive/educational and authorized-testing activity from potentially harmful or unauthorized activity, and to redirect risky requests toward labs, CTFs, intentionally vulnerable applications, or simulated infrastructure instead. It closes by reminding the model that it is not a replacement for a qualified cybersecurity professional.
 
 ---
 
@@ -489,11 +512,12 @@ You should receive:
 ```json
 {
   "status": "online",
-  "message": "CyberAI backend is running"
+  "message": "CyberAI backend is running",
+  "version": "1.1.0"
 }
 ```
 
-This response is implemented by the current `/` endpoint.
+This response is implemented by the current `/` endpoint in `main.py`.
 
 ---
 
@@ -529,17 +553,31 @@ CyberAI exposes:
 POST /api/chat
 ```
 
-The endpoint expects a JSON object containing a `message`.
-
-Example:
+The endpoint expects a JSON object containing a `message`, and optionally a `session_id` (it defaults to `"default"` if omitted):
 
 ```json
 {
-  "message": "What is phishing?"
+  "message": "What is phishing?",
+  "session_id": "test-session"
 }
 ```
 
-The backend passes the message to `CyberAIEngine`, which sends it to Gemini and returns the AI response.
+The backend passes the message and that session's stored history to `CyberAIEngine`, which sends it to Gemini and returns the AI response along with the echoed `session_id`. Sending an empty or whitespace-only `message` short-circuits before calling the AI, returning `{"response": "Please enter a cybersecurity question."}`.
+
+CyberAI also exposes:
+
+```text
+DELETE /api/chat/{session_id}
+```
+
+which removes that session's stored history from memory (if it exists) and always returns:
+
+```json
+{
+  "status": "success",
+  "message": "Conversation cleared."
+}
+```
 
 ---
 
@@ -577,7 +615,7 @@ Click:
 Execute
 ```
 
-If everything is configured correctly, CyberAI should return an AI-generated response.
+If everything is configured correctly, CyberAI should return an AI-generated response. You can test `DELETE /api/chat/{session_id}` from the same Swagger page the same way.
 
 ---
 
@@ -594,7 +632,7 @@ frontend/
 └── style.css
 ```
 
-
+`app.js` calls the backend at a **hardcoded** address, `http://127.0.0.1:8000`, and generates (or reuses, via `localStorage`) a random `session_id` with `crypto.randomUUID()` so a conversation persists across page reloads in the same browser. There is currently no config option to point the frontend at a different backend host — if you deploy the backend anywhere other than `localhost`, this URL needs to be edited in `app.js` directly.
 
 You can open `index.html` directly in a browser for basic frontend testing.
 
@@ -835,17 +873,20 @@ Also make sure you have installed:
 pip install python-dotenv
 ```
 
+Because `CyberAIEngine()` is created once at import time, this error will stop the whole server from starting — you won't get as far as sending a chat message.
+
 ---
 
-# 23. Error: Gemini API Authentication Failure
+# 23. Error: Gemini API Authentication or Model Failure
 
-If Gemini returns an authentication or API-key error:
+If Gemini returns an authentication or API-key error, or the chat endpoint responds with the generic *"CyberAI encountered an error while processing your request"* message:
 
-1. Verify the key.
-2. Confirm the key has not been revoked.
-3. Confirm that the API project is configured correctly.
-4. Generate a new key if necessary.
-5. Restart the FastAPI server after changing `.env`.
+1. Check the terminal running `uvicorn` — the real exception is printed there as `AI ERROR: ...`, even though the browser only sees a generic message.
+2. Verify the key is correct and hasn't been revoked.
+3. Confirm that the API project is configured correctly and has quota remaining.
+4. Remember that `engine.py` tries three models in sequence (`gemini-3.7-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`) before giving up — if all three fail (e.g. all unavailable in your region/account, or quota exhausted across the board), you'll see this error even with a valid key.
+5. Generate a new key if necessary.
+6. Restart the FastAPI server after changing `.env`.
 
 Google's documentation states that the Gemini API requires an API key for authentication.
 
@@ -917,7 +958,7 @@ pip show python-dotenv
 
 # 26. Security Guidelines
 
-CyberAI handles an API credential, so security is important.
+CyberAI handles an API credential and accepts network requests, so security is important — especially since several defaults are currently permissive by design (they're convenient for local development, not for a public deployment).
 
 ## Never commit `.env`
 
@@ -951,9 +992,19 @@ inside:
 frontend/app.js
 ```
 
-Anything placed in frontend JavaScript can potentially be viewed by users.
+Anything placed in frontend JavaScript can potentially be viewed by users. The API key should remain on the backend — and currently, it correctly does; `app.js` never references it.
 
-The API key should remain on the backend.
+## CORS is currently wide open
+
+`backend/main.py` sets `allow_origins=["*"]`, which lets **any** website's JavaScript call this API from a browser, not just the bundled frontend. This is fine for local development, but should be restricted to your actual frontend's origin before deploying anywhere public.
+
+## No authentication or rate limiting
+
+Neither `/api/chat` nor `DELETE /api/chat/{session_id}` currently require any credential or token, and nothing limits how fast a client can call them. A public deployment as-is could let anyone consume your Gemini API quota. Add authentication and rate limiting before exposing this beyond your own machine.
+
+## Conversation history is not persisted
+
+The in-memory `conversations` dictionary is lost on every server restart and never written to disk — don't rely on it as a durable chat log. The code already flags this with a comment noting it "will later be replaced with SQLite."
 
 ---
 
@@ -993,7 +1044,7 @@ Frontend
 User
 ```
 
-The current backend implements `/api/chat` for this workflow.
+The current backend implements `/api/chat` for this workflow, plus `DELETE /api/chat/{session_id}` for resetting a session's stored history.
 
 ---
 
@@ -1108,7 +1159,7 @@ To generate a complete list from your environment:
 pip freeze > requirements.txt
 ```
 
-However, avoid blindly committing every globally installed package. Ideally, `requirements.txt` should contain only the dependencies CyberAI actually needs.
+However, avoid blindly committing every globally installed package. Ideally, `requirements.txt` should contain only the dependencies CyberAI actually needs — currently `fastapi`, `uvicorn`, `google-genai`, and `python-dotenv` — and pinned to specific versions for reproducibility.
 
 ---
 
@@ -1148,9 +1199,16 @@ git status
 
 # 32. Recommended Future Features
 
-CyberAI can be expanded into a more complete cybersecurity platform.
+CyberAI can be expanded into a more complete cybersecurity platform. Some of this is already scaffolded — the frontend sidebar already has buttons for *Learning Mode*, *Project Builder*, *Analyzer*, and *Simulations*, they just aren't wired up yet — so the nearest-term work is finishing what's already started before adding new modules:
 
-Potential modules include:
+## 🧱 Near-term (already scaffolded, not yet wired up)
+
+- Wire the existing sidebar buttons (Learning Mode, Project Builder, Analyzer, Simulations) to real views/features
+- Replace the in-memory `conversations` dict with SQLite, as already noted in `main.py`
+- Add authentication and rate limiting to the API
+- Restrict CORS to a known frontend origin
+- Make the frontend's backend URL configurable instead of hardcoded
+- Pin dependency versions in `requirements.txt`
 
 ## 🔎 Security Analysis
 
@@ -1220,7 +1278,7 @@ Only test systems when you have permission to do so.
 
 Do not use CyberAI to gain unauthorized access to systems, steal credentials, deploy malware, disrupt services, or compromise systems that you do not own or have explicit authorization to test.
 
-The project's system prompt is explicitly designed to distinguish authorized/defensive activity from potentially harmful or unauthorized activity.
+The project's system prompt (`backend/ai/prompts.py`) is explicitly designed to distinguish authorized/defensive activity from potentially harmful or unauthorized activity, and redirects risky requests toward labs, CTFs, and simulated infrastructure instead.
 
 ---
 
@@ -1229,23 +1287,24 @@ The project's system prompt is explicitly designed to distinguish authorized/def
 If CyberAI does not work, check the following in order:
 
 - [ ] Python is installed.
-- [ ] Python version is supported.
+- [ ] Python version is supported (3.9+).
 - [ ] Virtual environment is activated.
 - [ ] Dependencies are installed.
-- [ ] `.env` exists.
-- [ ] `GEMINI_API_KEY` is correctly configured.
-- [ ] The API key is valid.
+- [ ] `.env` exists in `CyberAI/` (not inside `backend/` or `frontend/`).
+- [ ] `GEMINI_API_KEY` is correctly configured (exact spelling).
+- [ ] The API key is valid and not revoked.
 - [ ] `backend/__init__.py` exists.
 - [ ] `backend/ai/__init__.py` exists.
 - [ ] `backend/ai/engine.py` exists.
 - [ ] `backend/ai/prompts.py` exists.
 - [ ] `backend/main.py` exists.
-- [ ] Uvicorn starts without errors.
-- [ ] `http://127.0.0.1:8000` responds.
+- [ ] Uvicorn starts without errors (a missing/invalid key will prevent startup entirely).
+- [ ] `http://127.0.0.1:8000` responds with `status: online`.
 - [ ] `/docs` loads.
-- [ ] `/api/chat` responds.
+- [ ] `/api/chat` responds (check the `uvicorn` terminal for `AI ERROR:` lines if not).
 - [ ] Frontend files exist.
 - [ ] Frontend is being served over HTTP.
+- [ ] `app.js`'s hardcoded backend URL (`http://127.0.0.1:8000`) matches where your backend is actually running.
 - [ ] Browser developer tools show no JavaScript errors.
 - [ ] `.env` is not committed to Git.
 
@@ -1256,8 +1315,8 @@ If CyberAI does not work, check the following in order:
 For experienced developers, the complete setup is:
 
 ```powershell
-git clone https://github.com/ADRIAN-ESE/CyberAI.git
-cd CyberAI
+git clone https://github.com/ADRIAN-ESE/Cyber_AI.git
+cd Cyber_AI
 cd CyberAI
 
 python -m venv .venv
@@ -1329,15 +1388,13 @@ Google's current Python setup uses:
 pip install -U google-genai
 ```
 
-
-
 ### CyberAI Repository
 
-https://github.com/ADRIAN-ESE/CyberAI
+https://github.com/ADRIAN-ESE/Cyber_AI
 
 ### CyberAI Application Directory
 
-https://github.com/ADRIAN-ESE/CyberAI/tree/main/CyberAI
+https://github.com/ADRIAN-ESE/Cyber_AI/tree/main/CyberAI
 
 ---
 
@@ -1357,7 +1414,7 @@ Project:
 
 # 📄 License
 
-Add your chosen open-source license here.
+No `LICENSE` file is currently committed to the repository. Add your chosen open-source license here.
 
 For example:
 
